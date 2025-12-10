@@ -1110,3 +1110,105 @@ fn test_get_slot_status_not_exist() {
         })
         .assert_user_error("This slot does not exist");
 }
+
+#[test]
+fn test_full_workflow() {
+    let mut setup = ContractSetup::new(football_field_manager::contract_obj);
+
+    // 1. Set new manager (Owner -> User 4)
+    setup.blockchain_wrapper
+        .execute_tx(&setup.owner_address, &setup.contract_wrapper, &rust_biguint!(0), |sc| {
+            sc.set_football_field_manager(managed_address!(&setup.fourth_user_address));
+        })
+        .assert_ok();
+
+    // 2. Set new cost (User 4 sets to 2 EGLD)
+    setup.blockchain_wrapper
+        .execute_tx(&setup.fourth_user_address, &setup.contract_wrapper, &rust_biguint!(0), |sc| {
+            sc.set_football_court_cost(managed_biguint!(2_000_000_000_000_000_000));
+        })
+        .assert_ok();
+
+    // 3. Create Slot 1 (User 1) - Deposit 0.02 EGLD
+    let deposit = rust_biguint!(20_000_000_000_000_000);
+    setup.blockchain_wrapper
+        .execute_tx(&setup.first_user_address, &setup.contract_wrapper, &deposit, |sc| {
+            sc.create_football_slot(100, 200);
+        })
+        .assert_ok();
+
+    // 4. Participate (User 2) - Deposit 0.02 EGLD
+    setup.blockchain_wrapper
+        .execute_tx(&setup.second_user_address, &setup.contract_wrapper, &deposit, |sc| {
+            sc.participate_to_football_slot(1);
+        })
+        .assert_ok();
+
+    // 5. Pay Remaining Cost
+    // Total 2 EGLD. 2 Participants.
+    // Paid so far: 0.04 EGLD.
+    // Remaining Total: 1.96 EGLD.
+    // Per person: 0.98 EGLD = 980_000_000_000_000_000
+    let remaining = rust_biguint!(980_000_000_000_000_000);
+
+    setup.blockchain_wrapper
+        .execute_tx(&setup.first_user_address, &setup.contract_wrapper, &remaining, |sc| {
+            sc.pay_remaining_cost(1);
+        })
+        .assert_ok();
+
+    setup.blockchain_wrapper
+        .execute_tx(&setup.second_user_address, &setup.contract_wrapper, &remaining, |sc| {
+            sc.pay_remaining_cost(1);
+        })
+        .assert_ok();
+
+    // 6. Confirm Slot (User 4 - Manager)
+    setup.blockchain_wrapper
+        .execute_tx(&setup.fourth_user_address, &setup.contract_wrapper, &rust_biguint!(0), |sc| {
+            sc.confirm_slot(1);
+        })
+        .assert_ok();
+
+    // Check status
+    setup.blockchain_wrapper
+        .execute_query(&setup.contract_wrapper, |sc| {
+            let (slot, participants) = sc.get_slot_status(1);
+            assert!(slot.is_confirmed);
+            assert_eq!(slot.amount, managed_biguint!(2_000_000_000_000_000_000));
+            assert_eq!(participants.len(), 2);
+        })
+        .assert_ok();
+
+    // 7. Pay Court (User 1 - Payer)
+    let manager_balance_before = setup.blockchain_wrapper.get_egld_balance(&setup.fourth_user_address);
+    
+    setup.blockchain_wrapper
+        .execute_tx(&setup.first_user_address, &setup.contract_wrapper, &rust_biguint!(0), |sc| {
+            sc.pay_court(1);
+        })
+        .assert_ok();
+
+    let manager_balance_after = setup.blockchain_wrapper.get_egld_balance(&setup.fourth_user_address);
+    // Manager should receive 2 EGLD
+    assert_eq!(manager_balance_after - manager_balance_before, rust_biguint!(2_000_000_000_000_000_000));
+
+    // 8. Create and Cancel Slot 2
+    setup.blockchain_wrapper
+        .execute_tx(&setup.first_user_address, &setup.contract_wrapper, &deposit, |sc| {
+            sc.create_football_slot(300, 400);
+        })
+        .assert_ok();
+
+    setup.blockchain_wrapper
+        .execute_tx(&setup.first_user_address, &setup.contract_wrapper, &rust_biguint!(0), |sc| {
+            sc.cancel_football_slot(2);
+        })
+        .assert_ok();
+
+    setup.blockchain_wrapper
+        .execute_query(&setup.contract_wrapper, |sc| {
+            assert!(sc.reserved_slot(2).is_empty());
+        })
+        .assert_ok();
+}

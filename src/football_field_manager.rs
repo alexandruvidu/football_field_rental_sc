@@ -88,7 +88,6 @@ pub trait FootballManager {
                 self.participant_contribution(slot_id, &participant).set(&fair_share);
                 slot.amount -= &refund;
                 
-                self.contribution_rebalanced_event(slot_id, &participant, &refund);
             }
         }
         self.reserved_slot(slot_id).set(&slot);
@@ -182,9 +181,12 @@ pub trait FootballManager {
     #[endpoint]
     fn set_football_field_manager(&self, football_field_manager_address: ManagedAddress) {
         let caller = self.blockchain().get_caller();
-        require!(caller == self.football_field_manager_address().get(), "Only the current football field manager can set a new manager");
+        let current_manager = self.football_field_manager_address().get();
+        require!(caller == current_manager, "Only the current football field manager can set a new manager");
         require!(football_field_manager_address != ManagedAddress::zero(), "Manager address cannot be zero");
-        self.football_field_manager_address().set(football_field_manager_address);
+        
+        self.football_field_manager_address().set(&football_field_manager_address);
+        self.football_field_manager_set_event(&current_manager, &football_field_manager_address);
     }
 
     #[endpoint]
@@ -250,9 +252,12 @@ pub trait FootballManager {
         let caller = self.blockchain().get_caller();
         require!(caller == self.football_field_manager_address().get(), "Only the football field manager can set the court cost");
         require!(football_court_cost > BigUint::zero(), "Football court cost must be greater than zero");
-        require!(football_court_cost != self.football_court_cost().get(), "New football court cost must be different from the current one");
+        
+        let old_cost = self.football_court_cost().get();
+        require!(football_court_cost != old_cost, "New football court cost must be different from the current one");
         
         self.football_court_cost().set(&football_court_cost);
+        self.football_court_cost_set_event(&old_cost, &football_court_cost);
     }
 
     #[endpoint]
@@ -300,14 +305,6 @@ pub trait FootballManager {
         amount: &BigUint,
     );
 
-    #[event("contributionRebalanced")]
-    fn contribution_rebalanced_event(
-        &self,
-        #[indexed] slot_id: u64,
-        #[indexed] participant: &ManagedAddress,
-        refund_amount: &BigUint,
-    );
-
     #[event("remainingCostPaid")]
     fn remaining_cost_paid_event(
         &self,
@@ -324,4 +321,18 @@ pub trait FootballManager {
 
     #[event("courtPaid")]
     fn court_paid_event(&self, #[indexed] slot_id: u64, amount: &BigUint);
+
+    #[event("footballFieldManagerSet")]
+    fn football_field_manager_set_event(
+        &self,
+        #[indexed] old_manager: &ManagedAddress,
+        #[indexed] new_manager: &ManagedAddress,
+    );
+
+    #[event("footballCourtCostSet")]
+    fn football_court_cost_set_event(
+        &self,
+        #[indexed] old_cost: &BigUint,
+        #[indexed] new_cost: &BigUint,
+    );
 }
